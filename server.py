@@ -1,8 +1,11 @@
+import hmac
 import os
+
+import uvicorn
 from mcp.server.fastmcp import FastMCP
 from openai import AsyncOpenAI
 
-mcp = FastMCP("Arian ChatGPT MCP", host="0.0.0.0", port=int(os.environ.get("PORT", "10000")))
+mcp = FastMCP("Arian ChatGPT MCP")
 
 @mcp.tool()
 async def ask_openai(prompt: str) -> str:
@@ -22,8 +25,40 @@ async def ask_openai(prompt: str) -> str:
         )
         return response.output_text or "The model returned no text."
     except Exception as exc:
-        # Return a concise error without exposing credentials or server internals.
         return f"OpenAI API request failed: {type(exc).__name__}"
 
+
+class BearerAuthMiddleware:
+    """Require a private bearer token before allowing access to MCP."""
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] == "http":
+            path = scope.get("path", "")
+            if path == "/healthz" and scope.get("method") == "GET":
+                body = b'{"ok":true}'
+                await send({"type": "http.response.start", "status": 200,
+                            "headers": [(b"content-type", b"application/json")]})
+                await send({"type": "http.response.body", "body": body})
+                return
+
+            expected = os.environ.get("MCP_ACCESS_TOKEN", "")
+            headers = dict(scope.get("headers", []))
+            supplied = headers.get(b"authorization", b"").decode("utf-8", "ignore")
+            valid = bool(expected) and hmac.compare_digest(
+                supplied, f"Bearer {expected}"
+            )
+            if not valid:
+                body = b'{"error":"Unauthorized"}'
+                await send({"type": "http.response.start", "status": 401,
+                            "headers": [(b"content-type", b"application/json"),
+                                        (b"www-authenticate", b"Bearer")]})
+                await send({"type": "http.response.body", "body": body})
+                return
+        await self.app(scope, receive, send)
+
+
 if __name__ == "__main__":
-    mcp.run(transport="streamable-http")
+    app = BearerAuthMiddleware(mcp.streamable_http_app())
+    uvicorn.run(app, host="0.0.0.0", port=int(os.environ.get("PORT", "10000")))
