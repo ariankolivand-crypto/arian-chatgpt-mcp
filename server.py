@@ -5,27 +5,31 @@ import uvicorn
 from mcp.server.fastmcp import FastMCP
 from openai import AsyncOpenAI
 
-mcp = FastMCP("Arian ChatGPT MCP")
+mcp = FastMCP("Arian Free AI MCP")
+
 
 @mcp.tool()
-async def ask_openai(prompt: str) -> str:
-    """Send a prompt to the configured OpenAI model and return its response."""
-    api_key = os.environ.get("OPENAI_API_KEY")
+async def ask_ai(prompt: str) -> str:
+    """Send a prompt to the configured free-tier Groq model."""
+    api_key = os.environ.get("GROQ_API_KEY")
     if not api_key:
-        return "Server configuration error: OPENAI_API_KEY is not set."
+        return "Server configuration error: GROQ_API_KEY is not set."
     if not prompt or not prompt.strip():
         return "Please provide a non-empty prompt."
     if len(prompt) > 20000:
         return "Prompt is too long. Maximum length is 20,000 characters."
     try:
-        client = AsyncOpenAI(api_key=api_key)
-        response = await client.responses.create(
-            model=os.environ.get("OPENAI_MODEL", "gpt-4.1-mini"),
-            input=prompt.strip(),
+        client = AsyncOpenAI(
+            api_key=api_key,
+            base_url="https://api.groq.com/openai/v1",
         )
-        return response.output_text or "The model returned no text."
+        response = await client.chat.completions.create(
+            model=os.environ.get("GROQ_MODEL", "openai/gpt-oss-120b"),
+            messages=[{"role": "user", "content": prompt.strip()}],
+        )
+        return response.choices[0].message.content or "The model returned no text."
     except Exception as exc:
-        return f"OpenAI API request failed: {type(exc).__name__}"
+        return f"Groq API request failed: {type(exc).__name__}"
 
 
 class BearerAuthMiddleware:
